@@ -1,0 +1,150 @@
+---
+# ============================================================================
+# svc_media — rootless media stack. Mirrors DEPLOY.md Phases 5-6.
+# The containers run as the 'homelab' user (uid 10001) via user-scope
+# systemd, so quadlets land in ~homelab/.config/containers/systemd and are
+# managed with `systemctl --user -M homelab@`.
+# Tags: files, nfs, media, verify.
+# Access layer (Caddy vs tailscale-serve) is left to you — see DEPLOY Phase 6
+# — because it needs interactive `tailscale up` auth. This role stops at
+# "containers healthy on the LAN"; the verify gate reflects that.
+# ============================================================================
+
+# --------------------------------------------------------------------- nfs ---
+- name: Ensure NFS mountpoints exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [/srv/media, /srv/backups]
+  tags: [nfs]
+
+- name: Allow containers on NFS
+  ansible.posix.seboolean:
+    name: virt_use_nfs
+    state: true
+    persistent: true
+  tags: [nfs, files]
+
+- name: Mount media + backups over NFSv4
+  ansible.posix.mount:
+    path: "{{ item.path }}"
+    src: "{{ truenas_ip }}:{{ item.export }}"
+    fstype: nfs4
+    opts: "{{ nfs_opts }}"
+    state: mounted
+  loop:
+    - { path: /srv/media,   export: "{{ nfs_media_export }}" }
+    - { path: /srv/backups, export: "{{ nfs_backups_export }}" }
+  tags: [nfs]
+
+- name: Prove NFS writable as service uid
+  ansible.builtin.command:
+    cmd: "runuser -u '#{{ svc_uid }}' -- touch /srv/media/.probe-media"
+  changed_when: false
+  tags: [nfs, verify]
+
+- name: Clean probe
+  ansible.builtin.file:
+    path: /srv/media/.probe-media
+    state: absent
+  changed_when: false
+  tags: [nfs, verify]
+
+# ------------------------------------------------------------------- files ---
+- name: Ensure linger for homelab (cloud-init tries this; confirm)
+  ansible.builtin.command:
+    cmd: loginctl enable-linger homelab
+  changed_when: false
+  tags: [files]
+
+- name: Create rootless quadlet + appdata tree (owned 10001)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ svc_uid }}"
+    group: "{{ svc_gid }}"
+    mode: "0755"
+  loop:
+    - /opt/homelab/.config/containers/systemd
+    - /opt/homelab/appdata/jellyfin/config
+    - /opt/homelab/appdata/jellyfin/cache
+    - /opt/homelab/appdata/audiobookshelf/config
+    - /opt/homelab/appdata/audiobookshelf/metadata
+    - /opt/homelab/appdata/jellyseerr
+    - /opt/homelab/appdata/romm/resources
+    - /opt/homelab/appdata/romm/assets
+    - /opt/homelab/appdata/romm/config
+    - /opt/homelab/appdata/romm/redis-data
+    - /opt/homelab/appdata/romm/mysql
+  tags: [files]
+
+- name: Install rootless quadlets into the homelab user scope
+  ansible.builtin.copy:
+    src: "quadlets/{{ item }}"
+    dest: "/opt/homelab/.config/containers/systemd/{{ item }}"
+    owner: "{{ svc_uid }}"
+    group: "{{ svc_gid }}"
+    mode: "0644"
+  loop:
+    - jellyfin.container
+    - audiobookshelf.container
+    - jellyseerr.container
+    - romm.container
+    - romm-db.container
+    - romm.network
+  tags: [files, media]
+
+- name: Warn if romm.env is missing (RomM won't start without it)
+  ansible.builtin.stat:
+    path: /opt/homelab/appdata/romm/romm.env
+  register: rommenv
+  tags: [media]
+
+- name: Fail clearly if romm.env absent
+  ansible.builtin.fail:
+    msg: >-
+      /opt/homelab/appdata/romm/romm.env is missing. Create it (MARIADB_*/DB_*
+      pair, ROMM_AUTH_SECRET_KEY=$(openssl rand -hex 32), metadata provider
+      creds) before starting RomM. See svc-media/quadlets/romm.container.
+  when: not rommenv.stat.exists
+  tags: [media]
+
+# -------------------------------------------------------------------- media --
+- name: Reload the homelab user systemd scope
+  ansible.builtin.command:
+    cmd: systemctl --user -M homelab@ daemon-reload
+  changed_when: true
+  tags: [media]
+
+- name: Start media containers (rootless)
+  ansible.builtin.command:
+    cmd: "systemctl --user -M homelab@ start {{ item }}"
+  loop: [jellyfin, audiobookshelf, romm-db, romm, jellyseerr]
+  changed_when: true
+  tags: [media]
+
+- name: Open Jellyfin LAN direct-play port
+  ansible.posix.firewalld:
+    port: 8096/tcp
+    permanent: true
+    immediate: true
+    state: enabled
+  tags: [media]
+
+# ------------------------------------------------------------------ verify ---
+- name: "GATE: Jellyfin answers on the LAN"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:8096/System/Info/Public"
+    status_code: 200
+    timeout: 20
+  register: jf
+  retries: 6
+  delay: 10
+  until: jf.status == 200
+  tags: [verify]
+
+- name: svc-media verification summary
+  ansible.builtin.set_fact:
+    svc_media_verified: true
+  tags: [verify]

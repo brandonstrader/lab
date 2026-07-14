@@ -1,0 +1,26 @@
+---
+# ============================================================================
+# SECRETS. Copy to all_vault.yml and encrypt:
+#     cp all_vault.yml.example all_vault.yml
+#     $EDITOR all_vault.yml          # fill in real values
+#     ansible-vault encrypt all_vault.yml
+# Edit later with:  ansible-vault edit all_vault.yml
+# all_vault.yml is .gitignored; only the .example (this file) is committed.
+# ============================================================================
+
+# --- Proxmox API token (Phase 0 on thurgadin) ---
+#   pveum user add automation@pve
+#   pveum aclmod / -user automation@pve -role PVEVMAdmin
+#   pveum user token add automation@pve ansible --privsep 0
+vault_pve_token_id:     "automation@pve!ansible"
+vault_pve_token_secret: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+# --- Mullvad WireGuard (from your generated config; wg(8) fields only) ---
+vault_mullvad_privkey:    "REPLACE_base64_private_key"
+vault_mullvad_peer_pubkey: "REPLACE_mullvad_server_public_key"
+vault_mullvad_endpoint_ip: "185.x.x.x"      # NUMERIC endpoint IP
+vault_mullvad_endpoint_port: 51820
+vault_mullvad_wg_addr:    "10.65.x.x/32"     # your assigned tunnel Address
+
+# --- ntfy auth (only if your ntfy requires a token; else leave empty) ---
+vault_ntfy_token: ""

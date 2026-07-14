@@ -1,0 +1,62 @@
+---
+# verify.yml — run ONLY the gate assertions against already-deployed hosts.
+# Useful as a scheduled health check (cron on the MBP or a runner) or after a
+# manual change. Posts the result to ntfy.
+#
+#   ansible-playbook verify.yml --tags verify --ask-vault-pass
+#
+# NOTE: you MUST pass --tags verify. The include_role tasks below use
+# apply: {tags: [verify]} so that ONLY verify-tagged tasks inside each role
+# run (ansible_run_tags is read-only and can't be forced from a var).
+#
+# The verify tasks are read-only EXCEPT svc_download's fail-closed kill test,
+# which stops/starts the jail to prove propagation and restores state.
+
+- name: Verify svc-download invariants
+  hosts: svc-download
+  gather_facts: false
+  tasks:
+    - name: svc-download verify block
+      block:
+        - name: Run svc_download verify tasks
+          ansible.builtin.include_role:
+            name: svc_download
+            apply:
+              tags: [verify]
+          tags: [verify]
+      rescue:
+        - name: Notify verify failure
+          ansible.builtin.include_role:
+            name: notify
+          vars:
+            ntfy_title: "homelab VERIFY FAILED (svc-download)"
+            ntfy_result: "A jail invariant failed verification. Investigate now."
+            ntfy_priority: "urgent"
+            ntfy_tags: "rotating_light"
+        - name: Abort
+          ansible.builtin.fail:
+            msg: "verify failed"
+
+- name: Verify svc-media
+  hosts: svc-media
+  gather_facts: false
+  tasks:
+    - name: Run svc_media verify tasks
+      ansible.builtin.include_role:
+        name: svc_media
+        apply:
+          tags: [verify]
+      tags: [verify]
+
+- name: Verify OK notification
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Green ntfy (skipped for the nightly timer; -e notify_on_success=false)
+      ansible.builtin.include_role:
+        name: notify
+      vars:
+        ntfy_title: "homelab verify OK"
+        ntfy_result: "All gates green."
+        ntfy_tags: "white_check_mark"
+      when: notify_on_success | default(true) | bool

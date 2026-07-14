@@ -1,0 +1,21 @@
+---
+# Push a deploy result to ntfy so you can walk away and get pinged. Called
+# from site.yml both on success (at the end) and on failure (rescue block).
+# ntfy_result / ntfy_title / ntfy_priority are set by the caller.
+- name: Push result to ntfy
+  ansible.builtin.uri:
+    url: "{{ ntfy_url }}/{{ ntfy_topic }}"
+    method: POST
+    body: "{{ ntfy_result }}"
+    headers: >-
+      {{
+        {'Title': ntfy_title | default('homelab deploy'),
+         'Priority': ntfy_priority | default('default'),
+         'Tags': ntfy_tags | default('house')}
+        | combine({'Authorization': 'Bearer ' + vault_ntfy_token}
+                  if (vault_ntfy_token | default('')) | length > 0 else {})
+      }}
+    status_code: [200, 201]
+  delegate_to: localhost
+  become: false
+  failed_when: false     # never let a missing ntfy fail the whole run

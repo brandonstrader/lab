@@ -1,0 +1,14 @@
+---
+# svc-media — rootless media stack (Jellyfin/ABS/RomM/Jellyseerr) + Tailscale
+vm_id:      130
+vm_name:    svc-media
+vm_cores:   4
+vm_memory:  10240
+vm_disk_gb: 100
+vm_ip:      "{{ svc_media_ip }}"
+vm_startup: "order=2,up=90"    # TrueNAS is order=1 (set once, out of band)
+vm_extra_packages:
+  - podman
+  - nfs-utils
+  - policycoreutils-python-utils
+  - tailscale        # installed only if the repo is present; see role
